@@ -19,8 +19,11 @@ from dataclasses import dataclass, field, fields
 from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Union
 
-import modelopt.torch.distill as mtd
-import modelopt.torch.distill.plugins.megatron as mtd_mcore
+# import modelopt.torch.distill as mtd
+# import modelopt.torch.distill.plugins.megatron as mtd_mcore
+# mocking modelopt imports for code completion
+mtd = None
+mtd_mcore = None
 import torch
 from megatron.core.models.gpt import GPTModel as MCoreGPTModel
 from megatron.core.models.gpt.gpt_layer_specs import (

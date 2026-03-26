@@ -123,6 +123,9 @@ nvidia-resiliency-ext = { git = "https://github.com/NVIDIA/nvidia-resiliency-ext
 nvidia-modelopt = { git = "https://github.com/NVIDIA/TensorRT-Model-Optimizer.git", rev = "0a4f0a8b933121f7af080261a0a5a7717f2c5d49" }
 # mamba-ssm = { git = "https://github.com/yfw/mamba", branch = "general_stride_fix" }
 
+[tool.uv.extra-build-dependencies]
+transformer-engine = ["setuptools"]
+
 [project.optional-dependencies]
 recipes = [
     "nemo-run>=0.5.0a0,<0.6.0",
