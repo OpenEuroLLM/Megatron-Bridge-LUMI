@@ -1,0 +1,49 @@
+Bootstrap: docker
+From: ${ROCM_BASE_IMAGE}
+
+%labels
+    Author OpenEuroLLM
+    Version 0.1.0
+    Description Megatron-Bridge generic AMD container (Docker-based build)
+
+%environment
+    export PYTHONUNBUFFERED=1
+    export PYTHONPATH=/workspace/Megatron-Bridge:/workspace/Megatron-LM:${PYTHONPATH}
+    export HF_HOME=/workspace/cache/hf
+    export HSA_ENABLE_SDMA=0
+    export NCCL_NET_GDR_LEVEL=PHB
+    export NVTE_DEBUG=0
+    export NVTE_DEBUG_LEVEL=0
+    export FLASH_ATTENTION_TRITON_AMD_ENABLE=TRUE
+    export AITER_JIT_DIR=/tmp/${USER:-user}/aiter_jit_dir
+
+%files
+    ${REPO_ROOT} /workspace/Megatron-Bridge
+    ${MEGATRON_LM_ROOT} /workspace/Megatron-LM
+
+%post
+    set -e
+    mkdir -p /workspace/cache
+
+    python3 -m pip install --upgrade pip setuptools wheel packaging
+
+    if [ -d "/workspace/Megatron-LM" ]; then
+        python3 -m pip install --no-cache-dir -e /workspace/Megatron-LM
+    fi
+
+    python3 -m pip install --no-cache-dir -e /workspace/Megatron-Bridge
+
+    python3 -m pip uninstall -y megatron-core || true
+
+    python3 -c "import megatron_bridge; print('megatron_bridge OK')"
+
+%runscript
+    exec "$@"
+
+%test
+    python3 -c "import megatron_bridge; print('OK')"
+
+%help
+    Generic Megatron-Bridge AMD container.
+    Set ROCM_BASE_IMAGE to your ROCm PyTorch image before building.
+    Example: ROCM_BASE_IMAGE=rocm/pytorch:rocm6.2_ubuntu22.04_py3.10_pytorch_release_2.3.0

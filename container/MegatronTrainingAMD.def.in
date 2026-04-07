@@ -1,0 +1,64 @@
+Bootstrap: docker
+From: /appl/local/containers/sif-images/lumi-pytorch-rocm-6.2.4-python-3.12-pytorch-v2.7.1.sif
+
+%labels
+    Author OpenEuroLLM
+    Version 0.1.0
+    Description Megatron-Bridge AMD container based on LUMI ROCm PyTorch image
+
+%environment
+    export PYTHONUNBUFFERED=1
+    export PYTHONPATH=/workspace/Megatron-Bridge:/workspace/Megatron-LM:${PYTHONPATH}
+    export HF_HOME=/workspace/cache/hf
+    # AMD/ROCm tuning
+    export HSA_ENABLE_SDMA=0
+    export NCCL_SOCKET_IFNAME="hsn0,hsn1,hsn2,hsn3"
+    export NCCL_NET_GDR_LEVEL=PHB
+    export NVTE_DEBUG=0
+    export NVTE_DEBUG_LEVEL=0
+    export FLASH_ATTENTION_TRITON_AMD_ENABLE=TRUE
+    export AITER_JIT_DIR=/tmp/${USER:-user}/aiter_jit_dir
+    export CC=gcc-12
+    export CXX=g++-12
+
+%files
+    ${REPO_ROOT} /workspace/Megatron-Bridge
+    ${MEGATRON_LM_ROOT} /workspace/Megatron-LM
+
+%post
+    set -e
+    mkdir -p /workspace/cache
+
+    conda activate pytorch
+
+    # Install Megatron-LM
+    if [ -d "/workspace/Megatron-LM" ]; then
+        python3 -m pip install --no-cache-dir -e /workspace/Megatron-LM
+    fi
+
+    # Install Megatron-Bridge and its dependencies
+    python3 -m pip install --no-cache-dir -e /workspace/Megatron-Bridge
+
+    # Remove megatron-core installed as a package (use the submodule source)
+    python3 -m pip uninstall -y megatron-core || true
+
+    # Validate the installation
+    python3 -c "import megatron_bridge; print('megatron_bridge OK')"
+
+%runscript
+    cd /workspace/Megatron-Bridge
+    exec "$@"
+
+%startscript
+    cd /workspace/Megatron-Bridge
+    exec "$@"
+
+%test
+    python3 -c "import megatron_bridge; from megatron_bridge.rocm_utils import is_rocm_available; print('ROCm:', is_rocm_available())"
+
+%help
+    Megatron-Bridge container for AMD/ROCm GPUs (LUMI).
+    Build with:
+      singularity build MegatronBridgeAMD.sif container/MegatronTrainingAMD.def.in
+    Run with:
+      singularity exec MegatronBridgeAMD.sif python -m your_training_script

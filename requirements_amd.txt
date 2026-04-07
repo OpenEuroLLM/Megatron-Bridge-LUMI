@@ -1,0 +1,45 @@
+# AMD/ROCm-specific Python dependencies for Megatron-Bridge
+#
+# Install these *in addition to* the base Megatron-LM requirements when running
+# on AMD GPUs (ROCm).  The packages listed here are either ROCm-native builds
+# or pure-Python libraries that replace NVIDIA-specific dependencies.
+#
+# Usage:
+#   pip install -r requirements_amd.txt
+
+# ---------------------------------------------------------------------------
+# Core training stack
+# ---------------------------------------------------------------------------
+# Install torch with ROCm support from the official ROCm index.
+# Pin to ROCm 6.2 (adjust the index URL for newer ROCm versions).
+# --extra-index-url https://download.pytorch.org/whl/rocm6.2
+torch>=2.4.0
+
+# ---------------------------------------------------------------------------
+# Flash Attention (AMD ROCm variant — Triton-based)
+# ---------------------------------------------------------------------------
+# The upstream flash-attn wheel supports ROCm starting from v2.6.
+# Alternatively install the AMD CK-based build:
+#   pip install flash-attn --extra-index-url https://download.pytorch.org/whl/rocm6.2
+flash-attn>=2.6.0
+
+# ---------------------------------------------------------------------------
+# Triton (AMD ROCm)
+# ---------------------------------------------------------------------------
+# ROCm PyTorch wheels bundle the correct triton version; list it here for
+# documentation purposes.
+triton>=2.3.0
+
+# ---------------------------------------------------------------------------
+# General training utilities
+# ---------------------------------------------------------------------------
+transformers>=5.2
+huggingface_hub>=1.3.0
+tensorboard
+wandb
+tqdm>=4.65
+pandas
+scipy
+safetensors
+einops
+datasets

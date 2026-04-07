@@ -1,0 +1,27 @@
+defaults:
+  - _self_
+
+# Megatron backend configuration for AMD/ROCm GPUs.
+# Applies megatron_bridge patches before launching Megatron-LM.
+
+class_name: MegatronBackend
+
+# Apply AMD patches via megatron_bridge before the training script runs.
+python_cmd: "python -c 'import megatron_bridge; megatron_bridge.apply_patches()' && python"
+launcher_script: "./submodules/Megatron-LM/pretrain_gpt.py"
+dist_cmd: "${.python_cmd} ${.launcher_script}"
+torchrun_args: {}
+data_integrity_check: true
+full_schema_validation: false
+
+env:
+  PYTHONPATH: ".:submodules/Megatron-LM"
+  PROJECT_DIR: "."
+  RUN_DIR: "./submodules/Megatron-LM"
+  # ROCm / AMD GPU tuning
+  HSA_ENABLE_SDMA: "0"
+  NCCL_SOCKET_IFNAME: "hsn0,hsn1,hsn2,hsn3"
+  NCCL_NET_GDR_LEVEL: "PHB"
+  NVTE_DEBUG: "0"
+  NVTE_DEBUG_LEVEL: "0"
+  FLASH_ATTENTION_TRITON_AMD_ENABLE: "TRUE"
