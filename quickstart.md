@@ -8,51 +8,42 @@
 
 ---
 
-## 1. Create the overlay and install extra packages
-
-The overlay is a persistent ext3 image that layers extra packages on top of the
-container without modifying it. Create it once; reuse it every time.
-
+## 1. Install extra packages
+We create a python-packages directory to install extra packages into as we cannot modify the container.
 ```bash
-cd /scratch/project_462000963/users/avirtanen/Megatron-Bridge
-
+git clone --recurse-submodules https://github.com/OpenEuroLLM/Megatron-Bridge-LUMI
+cd Megatron-Bridge-LUMI
 SIF=/scratch/project_462000963/containers/laif-rocm-6.4.4-pytorch-2.9.1-te-2.4.0-fa-2.8.0-triton-3.2.0.sif
 
-# Create a 2 GB overlay image
-singularity overlay create --size 256 overlay.img
-
-# Install required packages into the overlay
-singularity exec --overlay overlay.img:rw $SIF pip install omegaconf
-singularity exec --overlay overlay.img:rw $SIF pip install --no-deps nvidia-modelopt
-singularity exec --overlay overlay.img:rw $SIF pip install pulp
+# Install required packages
+singularity exec -B $PWD $SIF pip install --target python-packages omegaconf pulp
+singularity exec -B $PWD $SIF pip install --no-deps --target python-packages nvidia-modelopt
 ```
-
-To add or update packages later, repeat the last pattern with `:rw` on the overlay.
-
 ---
 
-## 2. Export a Megatron checkpoint to HuggingFace format
-
-`export_with_custom_tokenizer_standalone.sh` takes four required arguments:
-
-```
-<megatron_path>   directory containing the Megatron checkpoint
-<hf_path>         output directory for the exported HF model
-<hf_model>        HF model ID for architecture reference (e.g. Qwen/Qwen3-0.6B)
-<tokenizer_path>  HF tokenizer ID or local path to use in the exported model
-```
-
-Run it inside the container with the overlay mounted:
+Run it inside the container:
 
 ```bash
-REPO=/scratch/project_462000963/users/avirtanen/Megatron-Bridge
-SIF=/scratch/project_462000963/containers/laif-rocm-6.4.4-pytorch-2.9.1-te-2.4.0-fa-2.8.0-triton-3.2.0.sif
+# Launch into a singularity shell on a GPU node with your volume binds. You need to bind `~` or wherever your hf and triton caches live.
 
-singularity exec --overlay $REPO/overlay.img $SIF \
-    bash $REPO/export_with_custom_tokenizer_standalone.sh \
-        /path/to/megatron_checkpoint \
-        /path/to/hf_output \
-        Qwen/Qwen3-0.6B \
-        Qwen/Qwen3-0.6B
+## SIF=/scratch/project_462000963/containers/laif-rocm-6.4.4-pytorch-2.9.1-te-2.4.0-fa-2.8.0-triton-3.2.0.sif
+# I don't like how this is a bit hacky but it does work.
+export PYTHONPATH=$(pwd)/python-packages:$(pwd)/3rdparty/Megatron-LM:$(pwd)/src:$PYTHONPATH
+
+# To import a HF model:
+singularity exec $SIF \
+    python examples/conversion/convert_checkpoints.py import \
+    --hf-model <hf-model-id> \
+    --megatron-path <megatron-export-path>
+
+# To export a megatron model:
+singularity exec $SIF \
+    python examples/conversion/convert_checkpoints.py export \
+    --hf-model <hf-model-id> \
+    --megatron-path <megatron-ckpt-path> \
+    --hf-path <hf-export-path>
+
+# Example import of Qwen3-0.6B:
+python examples/conversion/convert_checkpoints.py import --hf-model Qwen/Qwen3-0.6B --megatron-path Qwen3-0.6B-test
 ```
 
