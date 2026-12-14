@@ -12,7 +12,7 @@
 
 ## About this fork (AMD GPUs / LUMI)
 
-This repository is a fork of [NVIDIA-NeMo/Megatron-Bridge](https://github.com/NVIDIA-NeMo/Megatron-Bridge), maintained by [OpenEuroLLM](https://github.com/OpenEuroLLM) for running on **AMD GPUs** (ROCm; LUMI MI250X and TensorWave MI325X). It is based on upstream `main` as of 2026-04-14 and adds:
+This repository is a fork of [NVIDIA-NeMo/Megatron-Bridge](https://github.com/NVIDIA-NeMo/Megatron-Bridge), maintained by [OpenEuroLLM](https://github.com/OpenEuroLLM) for running on **AMD GPUs** (ROCm; TensorWave MI325X). It is based on upstream `main` as of 2026-04-14 and adds:
 
 - **AMD/ROCm support** for the conversion and training code paths.
 - **Qwen3.5 conversion**: a text-only dense bridge (including the GatedDeltaNet layers) and fixes for the Qwen3.5 VL bridge, including MoE export. HF -> Megatron import and Megatron -> HF export, with text -> VL rewrapping, are in [`tw-tools/`](tw-tools/). Validated on Qwen3.5-4B-Base.
@@ -20,7 +20,7 @@ This repository is a fork of [NVIDIA-NeMo/Megatron-Bridge](https://github.com/NV
 
 Where to start:
 
-- Running on LUMI (container, extra packages, import/export commands): [quickstart.md](quickstart.md).
+- Qwen3.5 checkpoint conversion on TensorWave (HF -> Megatron, Megatron -> HF): [quickstart.md](quickstart.md).
 - Qwen3.5 continued-pretraining workflow (import, verify, export, roundtrip check): [Qwen3.5 section](#qwen35-text-only-continued-pretraining-tensorwave) below.
 
 The Megatron-LM submodule (`3rdparty/Megatron-LM`) is pinned to the [OpenEuroLLM/NVIDIA-Megatron-LM `head_nvidia` branch](https://github.com/OpenEuroLLM/NVIDIA-Megatron-LM/tree/head_nvidia), which carries the AMD/ROCm fixes and GDN support. The rest of this README is the unmodified upstream documentation, so links and badges point to the NVIDIA repository.
@@ -261,7 +261,7 @@ Megatron-Bridge/
 
 End-to-end workflow for continued pretraining Qwen3.5 as a text-only `GPTModel` on AMD MI325X.  Validated on **Qwen3.5-4B-Base**.  All tooling lives in `tw-tools/`.
 
-**Prerequisite — Megatron-LM fork.** The TW tools require the [OpenEuroLLM/NVIDIA-Megatron-LM `head_nvidia` branch](https://github.com/OpenEuroLLM/NVIDIA-Megatron-LM/tree/head_nvidia), which carries AMD/ROCm fixes and the GDN layer support needed for Qwen3.5.  Clone it and update `MEGATRON_PATH_ABS` in `tw-tools/import_hf_to_megatron.sh` to point at your checkout.
+**Prerequisite — Megatron-LM fork.** The TW tools require the [OpenEuroLLM/NVIDIA-Megatron-LM `head_nvidia` branch](https://github.com/OpenEuroLLM/NVIDIA-Megatron-LM/tree/head_nvidia), which carries AMD/ROCm fixes and the GDN layer support needed for Qwen3.5.  It is the `3rdparty/Megatron-LM` submodule of this repository, which the TW scripts use automatically, so clone with `git clone --recurse-submodules` (or run `git submodule update --init`).
 
 Set these shell variables once and reuse them across all stages:
 
@@ -277,14 +277,12 @@ mkdir -p logs-convert
 ### Stage 1 — HuggingFace → Megatron checkpoint
 
 ```bash
-sbatch tw-tools/import_hf_to_megatron.sh \
-    --hf-model "$HF_CKPT" \
-    --megatron-path "$MEG_CKPT"
+sbatch tw-tools/import_hf_to_megatron.sh "$HF_CKPT" "$MEG_CKPT"
 ```
 
-Always produces a text-only `GPTModel` (vision tower stripped).  For MoE models override resources on the `sbatch` line (e.g. `--ntasks=8 --gres=gpu:mi325:8 --mem=512G`) and pass `--expert-model-parallel-size 8`.
+Always produces a text-only `GPTModel` (vision tower stripped).  The script takes the two arguments positionally and requests 1 GPU; adjust the `#SBATCH` resources in the script for larger models.
 
-**Required Megatron-LM training flags** to match the bridge's RMSNorm convention (`config/backend/megatron/qwen3_5_base.yaml`):
+**Required Megatron-LM training settings** to match the bridge's RMSNorm convention (for example `config/backend/megatron/qwen3_5_base.yaml` in oellm-autoexp):
 
 ```yaml
 normalization: RMSNorm
@@ -300,7 +298,7 @@ sbatch tw-tools/verify_text_ckpt.sh "$HF_CKPT" "$MEG_CKPT"
 
 ### Stage 3 — Continued pretraining
 
-Run `pretrain_gpt.py` with your data and `$MEG_CKPT` as `--load`.  See `oellm-autoexp/output/qwen3_5_4B_tw_test/job.sbatch` for a working reference.
+Run `pretrain_gpt.py` from the Megatron-LM submodule (`3rdparty/Megatron-LM`) with your data and `$MEG_CKPT` as `--load`, using the settings from Stage 1.  A working reference is `oellm-autoexp/output/qwen3_5_4B_tw_test/job.sbatch` in the oellm-autoexp repository.
 
 ### Stage 4 — Export trained weights back to HuggingFace
 

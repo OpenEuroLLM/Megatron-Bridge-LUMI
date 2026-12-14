@@ -1,49 +1,51 @@
-# Quickstart: Running Megatron-Bridge on LUMI
+# Quickstart: Qwen3.5 checkpoint conversion on TensorWave
 
-## Container
+The conversion scripts in [`tw-tools/`](tw-tools/) are Slurm launchers for the TensorWave
+MI325X cluster. They run inside the cluster's ROCm container, so no extra package
+installation is needed.
 
-```
-/scratch/project_462000963/containers/laif-rocm-6.4.4-pytorch-2.9.1-te-2.4.0-fa-2.8.0-triton-3.2.0.sif
-```
+## 1. Clone
 
----
-
-## 1. Install extra packages
-We create a python-packages directory to install extra packages into as we cannot modify the container.
 ```bash
-git clone --recurse-submodules https://github.com/OpenEuroLLM/Megatron-Bridge-LUMI
+git clone --recurse-submodules -b feat/qwen3.5_conv https://github.com/OpenEuroLLM/Megatron-Bridge-LUMI
 cd Megatron-Bridge-LUMI
-SIF=/scratch/project_462000963/containers/laif-rocm-6.4.4-pytorch-2.9.1-te-2.4.0-fa-2.8.0-triton-3.2.0.sif
-
-# Install required packages
-singularity exec -B $PWD $SIF pip install --target python-packages omegaconf pulp
-singularity exec -B $PWD $SIF pip install --no-deps --target python-packages nvidia-modelopt
+mkdir -p logs-convert
 ```
----
 
-Run it inside the container:
+Run all commands below from the repository root.
+
+## 2. HF to Megatron
+
+Creates a text-only Megatron checkpoint (vision tower stripped) for continued pretraining.
 
 ```bash
-# Launch into a singularity shell on a GPU node with your volume binds. You need to bind `~` or wherever your hf and triton caches live.
-
-## SIF=/scratch/project_462000963/containers/laif-rocm-6.4.4-pytorch-2.9.1-te-2.4.0-fa-2.8.0-triton-3.2.0.sif
-# I don't like how this is a bit hacky but it does work.
-export PYTHONPATH=$(pwd)/python-packages:$(pwd)/3rdparty/Megatron-LM:$(pwd)/src:$PYTHONPATH
-
-# To import a HF model:
-singularity exec $SIF \
-    python examples/conversion/convert_checkpoints.py import \
-    --hf-model <hf-model-id> \
-    --megatron-path <megatron-export-path>
-
-# To export a megatron model:
-singularity exec $SIF \
-    python examples/conversion/convert_checkpoints.py export \
-    --hf-model <hf-model-id> \
-    --megatron-path <megatron-ckpt-path> \
-    --hf-path <hf-export-path>
-
-# Example import of Qwen3-0.6B:
-python examples/conversion/convert_checkpoints.py import --hf-model Qwen/Qwen3-0.6B --megatron-path Qwen3-0.6B-test
+sbatch tw-tools/import_hf_to_megatron.sh \
+    Qwen/Qwen3.5-35B-A3B \
+    <path_to_megatron_ckpt>/Qwen3.5-35B-A3B
 ```
 
+## 3. Continued pretraining
+
+Run `pretrain_gpt.py` from the Megatron-LM submodule (`3rdparty/Megatron-LM`) with your data
+and the imported checkpoint as `--load`. The training config must match the bridge's RMSNorm
+convention, otherwise the weights are interpreted incorrectly:
+
+```yaml
+normalization: RMSNorm
+layernorm_epsilon: 1e-6
+layernorm_zero_centered_gamma: true
+```
+
+## 4. Megatron to HF
+
+Re-wraps a trained text-only Megatron checkpoint into a VL checkpoint (vision weights are
+taken from the original HF model) and exports it to a Hugging Face directory.
+
+```bash
+sbatch tw-tools/rewrap_text_to_vl_and_export.sh \
+    <path_to_trained_megatron_ckpt> \
+    <path_to_original_hf_model_or_hub_id> \
+    <path_to_output_hf_dir>
+```
+
+For Qwen3.5-35B-A3B the second argument is `Qwen/Qwen3.5-35B-A3B` (or a local copy of it).
