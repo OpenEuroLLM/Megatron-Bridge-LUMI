@@ -10,6 +10,21 @@
 [Documentation](https://docs.nvidia.com/nemo/megatron-bridge/latest/) | [Supported Models](#supported-models) | [Examples](https://github.com/NVIDIA-NeMo/Megatron-Bridge/tree/main/examples) | [Contributing](https://github.com/NVIDIA-NeMo/Megatron-Bridge/blob/main/CONTRIBUTING.md)
 </div>
 
+## About this fork (AMD GPUs / LUMI)
+
+This repository is a fork of [NVIDIA-NeMo/Megatron-Bridge](https://github.com/NVIDIA-NeMo/Megatron-Bridge), maintained by [OpenEuroLLM](https://github.com/OpenEuroLLM) for running on **AMD GPUs** (ROCm; LUMI MI250X and TensorWave MI325X). It is based on upstream `main` as of 2026-04-14 and adds:
+
+- **AMD/ROCm support** for the conversion and training code paths.
+- **Qwen3.5 conversion**: a text-only dense bridge (including the GatedDeltaNet layers) and fixes for the Qwen3.5 VL bridge, including MoE export. HF -> Megatron import and Megatron -> HF export, with text -> VL rewrapping, are in [`tw-tools/`](tw-tools/). Validated on Qwen3.5-4B-Base.
+- **Export with a custom tokenizer** (`export_custom_tokenizer.py`, `export_with_custom_tokenizer.sh`).
+
+Where to start:
+
+- Running on LUMI (container, extra packages, import/export commands): [quickstart.md](quickstart.md).
+- Qwen3.5 continued-pretraining workflow (import, verify, export, roundtrip check): [Qwen3.5 section](#qwen35-text-only-continued-pretraining-tensorwave) below.
+
+The Megatron-LM submodule (`3rdparty/Megatron-LM`) is pinned to the [OpenEuroLLM/NVIDIA-Megatron-LM `head_nvidia` branch](https://github.com/OpenEuroLLM/NVIDIA-Megatron-LM/tree/head_nvidia), which carries the AMD/ROCm fixes and GDN support. The rest of this README is the unmodified upstream documentation, so links and badges point to the NVIDIA repository.
+
 ## 📣 News
 
 - [04/12/2026] [**MiniMax-M2.5 / M2.7**](https://github.com/NVIDIA-NeMo/Megatron-Bridge/tree/main/examples/models/minimax_m2) are now supported! Both models share the same architecture as MiniMax-M2 and work with the existing bridge out of the box — checkpoint conversion and inference verified on real FP8 checkpoints.
