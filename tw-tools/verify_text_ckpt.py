@@ -6,14 +6,16 @@
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
-"""Smoke-test for the text-only Qwen3.5 dense Megatron checkpoint.
+"""Smoke-test for the text-only Qwen3.5 (dense or MoE) Megatron checkpoint.
 
 Run this *immediately after* ``import_hf_to_megatron_tw_text.sh`` and before
 starting a multi-hour CPT job. It pinpoints silent conversion failures by
 checking three independent sources of evidence:
 
 1. Bridge selection: confirm ``AutoBridge.from_hf_pretrained(...)`` selects
-   ``Qwen35DenseTextBridge`` (and not the VL bridge) under the current env.
+   ``Qwen35DenseTextBridge`` for dense models or ``Qwen35MoETextBridge`` for MoE
+   models (detected from ``num_experts`` in the HF config), and not the VL
+   bridge, under the current env.
 2. Coverage: every parameter / persistent buffer of a freshly-built GPTModel
    has a mapping registered, and every mapped HF source key exists in the HF
    safetensors index. Without this check the framework only emits a
@@ -64,7 +66,9 @@ from megatron.core import dist_checkpointing  # noqa: E402
 from megatron.core.utils import unwrap_model  # noqa: E402
 
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# force=True: Megatron/Bridge imports configure the root logger first, which would
+# otherwise turn basicConfig into a no-op and hide all PASS/FAIL lines.
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", force=True)
 logger = logging.getLogger("verify-text-ckpt")
 
 
@@ -73,15 +77,11 @@ _ITER_DIR_PREFIX = "iter_"
 # A handful of representative LM keys that tile across attention types and
 # MLP. If any of these regress numerically, the conversion is broken even
 # if the coverage check passes.
-_DEFAULT_SPOTCHECK_KEYS = (
+_COMMON_SPOTCHECK_KEYS = (
     # Embedding (no transform on import).
     "embedding.word_embeddings.weight",
     # Final layernorm (zero-centered RMSNorm => HF stores normal weights, no transform here).
     "decoder.final_layernorm.weight",
-    # Layer 0 (GDN) MLP gate+up fused: tests GatedMLPMapping.
-    "decoder.layers.0.mlp.linear_fc1.weight",
-    # Layer 0 (GDN) MLP down: simple AutoMapping passthrough.
-    "decoder.layers.0.mlp.linear_fc2.weight",
     # Layer 0 (GDN) GDN out_norm: tests RMSNorm2ZeroCenteredRMSNormMapping (subtract 1).
     "decoder.layers.0.self_attention.out_norm.weight",
     # Layer 0 (GDN) conv1d: tests GDNConv1dMapping.
@@ -93,6 +93,37 @@ _DEFAULT_SPOTCHECK_KEYS = (
     # Layer 3 (full attention) q_layernorm: tests AutoMapping for qk_layernorm.
     "decoder.layers.3.self_attention.q_layernorm.weight",
 )
+
+# Dense models: plain gated MLP in every layer.
+_DENSE_MLP_SPOTCHECK_KEYS = (
+    # Layer 0 MLP gate+up fused: tests GatedMLPMapping.
+    "decoder.layers.0.mlp.linear_fc1.weight",
+    # Layer 0 MLP down: simple AutoMapping passthrough.
+    "decoder.layers.0.mlp.linear_fc2.weight",
+)
+
+# MoE models (e.g. Qwen3.5-35B-A3B): every layer has a router, routed experts
+# and a shared expert instead of a plain MLP. Keys that do not exist in the
+# model (e.g. a different expert layout) are reported as [SKIP], not failures.
+_MOE_MLP_SPOTCHECK_KEYS = (
+    # Router: simple AutoMapping passthrough (mlp.gate.weight).
+    "decoder.layers.0.mlp.router.weight",
+    # Shared expert gate+up fused: tests GatedMLPMapping.
+    "decoder.layers.0.mlp.shared_experts.linear_fc1.weight",
+    # Shared expert down.
+    "decoder.layers.0.mlp.shared_experts.linear_fc2.weight",
+    # Shared expert gate weight.
+    "decoder.layers.0.mlp.shared_experts.gate_weight",
+    # Routed experts (grouped-GEMM layout: one weight tensor per local expert).
+    "decoder.layers.0.mlp.experts.linear_fc1.weight0",
+    "decoder.layers.0.mlp.experts.linear_fc2.weight0",
+    "decoder.layers.3.mlp.experts.linear_fc1.weight1",
+    "decoder.layers.3.mlp.experts.linear_fc2.weight1",
+)
+
+
+def _default_spotcheck_keys(is_moe: bool) -> tuple[str, ...]:
+    return _COMMON_SPOTCHECK_KEYS + (_MOE_MLP_SPOTCHECK_KEYS if is_moe else _DENSE_MLP_SPOTCHECK_KEYS)
 
 
 def _resolve_iter_dir(megatron_path: Path) -> Path:
@@ -109,8 +140,19 @@ def _resolve_iter_dir(megatron_path: Path) -> Path:
     return max(candidates, key=lambda p: int(p.name.replace(_ITER_DIR_PREFIX, "")))
 
 
-def _check_bridge_selection(hf_model: str) -> AutoBridge:
-    """Section 1: verify the right bridge is dispatched."""
+def _is_moe_model(bridge: AutoBridge) -> bool:
+    """True if the HF config describes a mixture-of-experts model."""
+    cfg = bridge.hf_pretrained.config
+    text_cfg = getattr(cfg, "text_config", None) or cfg
+    n_experts = getattr(text_cfg, "num_experts", None) or getattr(text_cfg, "num_local_experts", None) or 0
+    return int(n_experts) > 0
+
+
+def _check_bridge_selection(hf_model: str) -> tuple[AutoBridge, bool]:
+    """Section 1: verify the right bridge is dispatched (dense vs MoE).
+
+    Returns the bridge and whether the model is MoE.
+    """
     logger.info("=== [1/3] Bridge selection check ===")
     bridge = AutoBridge.from_hf_pretrained(hf_model)
     bridge_cls_name = type(bridge._model_bridge).__name__
@@ -119,13 +161,16 @@ def _check_bridge_selection(hf_model: str) -> AutoBridge:
         "Selected provider class: %s",
         type(bridge._model_bridge.provider_bridge(bridge._provider_bridge_input)).__name__,
     )
-    if bridge_cls_name != "Qwen35DenseTextBridge":
+    is_moe = _is_moe_model(bridge)
+    expected = "Qwen35MoETextBridge" if is_moe else "Qwen35DenseTextBridge"
+    logger.info("Model type: %s -> expecting %s", "MoE" if is_moe else "dense", expected)
+    if bridge_cls_name != expected:
         raise SystemExit(
-            f"Expected Qwen35DenseTextBridge but AutoBridge selected {bridge_cls_name}. "
+            f"Expected {expected} but AutoBridge selected {bridge_cls_name}. "
             f"Is BRIDGE_QWEN35_USE_VL set to 1? Current value: "
             f"'{os.environ.get('BRIDGE_QWEN35_USE_VL', '<unset>')}'"
         )
-    return bridge
+    return bridge, is_moe
 
 
 def _iter_lm_param_names(model) -> Iterable[str]:
@@ -353,11 +398,11 @@ def main() -> int:
     iter_dir = _resolve_iter_dir(megatron_path)
     logger.info("Using checkpoint iteration dir: %s", iter_dir)
 
-    bridge = _check_bridge_selection(args.hf_model)
+    bridge, is_moe = _check_bridge_selection(args.hf_model)
     _check_mapping_coverage(bridge)
 
     if not args.skip_numeric_spotcheck:
-        spotcheck_keys = tuple(args.spotcheck_keys) if args.spotcheck_keys else _DEFAULT_SPOTCHECK_KEYS
+        spotcheck_keys = tuple(args.spotcheck_keys) if args.spotcheck_keys else _default_spotcheck_keys(is_moe)
         _spotcheck_numerics(bridge, iter_dir, spotcheck_keys)
     else:
         logger.info("Skipping numerical spot-check (per --skip-numeric-spotcheck).")
